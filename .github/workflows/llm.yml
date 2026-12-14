@@ -1,4 +1,4 @@
-name: Qwen2.5 Coder 7B Server
+name: Qwen2.5 Coder 7B Abliterated Server
 on:
   workflow_dispatch:
 
@@ -39,6 +39,12 @@ jobs:
           sudo fuser -k 11434/tcp 2>/dev/null || true
           sleep 3
 
+      - name: "What a piece of work is a man"
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-qwen2.5-coder-abliterate-7b-v1
+
       - name: "To be, or not to be, that is the question"
         run: |
           OLLAMA_HOST=0.0.0.0:11434 OLLAMA_NUM_PARALLEL=4 OLLAMA_MAX_LOADED_MODELS=1 ollama serve &
@@ -58,17 +64,13 @@ jobs:
           free -h
           echo "--- DISK ---"
           df -h /
-          echo "--- OLLAMA RUNNING MODELS ---"
-          curl -s http://localhost:11434/api/ps | jq .
           echo "--- OLLAMA MODEL LIST ---"
           curl -s http://localhost:11434/api/tags | jq .
           echo "--- TAILSCALE STATUS ---"
           tailscale status
-        
-          echo ""
           echo "======================================"
           echo "Ollama ready at: http://$TAILSCALE_IP:11434"
-          echo "Model: qwen2.5-coder:7b"
+          echo "Model: huihui_ai/qwen2.5-coder-abliterate:7b"
           echo "======================================"
 
       - name: "How sharper than a serpent's tooth it is to have a thankless child"
