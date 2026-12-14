@@ -1,4 +1,4 @@
-name: Qwen3.5-4B Abliterated Server
+name: Qwen2.5 Coder 7B Server
 on:
   workflow_dispatch:
 
@@ -32,16 +32,43 @@ jobs:
       - name: "The course of true love never did run smooth"
         run: curl -fsSL https://ollama.com/install.sh | sh
 
+      - name: "Hell is empty and all the devils are here"
+        run: |
+          sudo systemctl stop ollama 2>/dev/null || true
+          sudo pkill -f ollama 2>/dev/null || true
+          sudo fuser -k 11434/tcp 2>/dev/null || true
+          sleep 3
+
       - name: "To be, or not to be, that is the question"
         run: |
-          OLLAMA_HOST=0.0.0.0:11434 ollama serve &
+          OLLAMA_HOST=0.0.0.0:11434 OLLAMA_NUM_PARALLEL=4 OLLAMA_MAX_LOADED_MODELS=1 ollama serve &
           sleep 5
+          curl -s http://localhost:11434/api/tags && echo "Ollama is up" || echo "Ollama failed to start"
 
       - name: "Our doubts are traitors and make us lose the good we oft might win"
-        run: ollama pull huihui_ai/qwen3.5-abliterated:4B
+        run: |
+          ollama pull qwen2.5-coder:7b
+          echo "===== MODELS AVAILABLE ====="
+          ollama list
 
       - name: "All that glitters is not gold"
-        run: curl -s http://$TAILSCALE_IP:11434/api/tags | jq .
+        run: |
+          echo "===== FINAL SYSTEM STATE ====="
+          echo "--- RAM ---"
+          free -h
+          echo "--- DISK ---"
+          df -h /
+          echo "--- OLLAMA RUNNING MODELS ---"
+          curl -s http://localhost:11434/api/ps | jq .
+          echo "--- OLLAMA MODEL LIST ---"
+          curl -s http://localhost:11434/api/tags | jq .
+          echo "--- TAILSCALE STATUS ---"
+          tailscale status
+          echo ""
+          echo "======================================"
+          echo "Ollama ready at: http://$TAILSCALE_IP:11434"
+          echo "Model: qwen2.5-coder:7b"
+          echo "======================================"
 
       - name: "How sharper than a serpent's tooth it is to have a thankless child"
         run: sleep 21600
