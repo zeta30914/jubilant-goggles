@@ -8,30 +8,40 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Connect to Tailscale
+      - name: "All the world's a stage, and all the men and women merely players"
         uses: tailscale/github-action@v2
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Get Tailscale IP
+      - name: "What's in a name? That which we call a rose by any other name would smell as sweet"
         run: |
           TAILSCALE_IP=$(tailscale ip -4)
           echo "TAILSCALE_IP=$TAILSCALE_IP" >> $GITHUB_ENV
           echo "Connect to Ollama at: http://$TAILSCALE_IP:11434"
 
-      - name: Install Ollama
+      - name: "We know what we are, but know not what we may be"
+        run: |
+          echo "===== CPU ====="
+          nproc
+          lscpu | grep -E "Model name|CPU\(s\)|Thread|Core|Socket"
+          echo "===== RAM ====="
+          free -h
+          echo "===== DISK ====="
+          df -h /
+
+      - name: "The course of true love never did run smooth"
         run: curl -fsSL https://ollama.com/install.sh | sh
 
-      - name: Start Ollama Server
+      - name: "To be, or not to be, that is the question"
         run: |
           OLLAMA_HOST=0.0.0.0:11434 ollama serve &
           sleep 5
 
-      - name: Pull Model
+      - name: "Our doubts are traitors and make us lose the good we oft might win"
         run: ollama pull huihui_ai/qwen3.5-abliterated:4B
 
-      - name: Verify Server
+      - name: "All that glitters is not gold"
         run: curl -s http://$TAILSCALE_IP:11434/api/tags | jq .
 
-      - name: Keep Alive (6 hours)
+      - name: "How sharper than a serpent's tooth it is to have a thankless child"
         run: sleep 21600
