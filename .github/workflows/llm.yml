@@ -47,7 +47,7 @@ jobs:
 
       - name: "Our doubts are traitors and make us lose the good we oft might win"
         run: |
-          ollama pull qwen2.5-coder:7b
+          ollama pull huihui_ai/qwen2.5-coder-abliterate:7b
           echo "===== MODELS AVAILABLE ====="
           ollama list
 
@@ -64,6 +64,7 @@ jobs:
           curl -s http://localhost:11434/api/tags | jq .
           echo "--- TAILSCALE STATUS ---"
           tailscale status
+        
           echo ""
           echo "======================================"
           echo "Ollama ready at: http://$TAILSCALE_IP:11434"
