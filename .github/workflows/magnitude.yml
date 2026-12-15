@@ -35,12 +35,6 @@ jobs:
           curl -fsSL https://magnitude.dev/install.sh | sh
           echo "$HOME/.magnitude/bin" >> $GITHUB_PATH
 
-      - name: "What's done cannot be undone"
-        uses: actions/cache@v4
-        with:
-          path: ~/.magnitude/models
-          key: magnitude-models-ssd-coder-dolphin8b-v1
-
       - name: "Though this be madness, yet there is method in't"
         env:
           MAG_KEY: ${{ secrets.MAGNITUDE_API_KEY }}
@@ -81,95 +75,83 @@ jobs:
         run: |
           set -uo pipefail
           API=http://127.0.0.1:10100/inference/v1
+          SELECTED=""
 
           pull_with_fallback() {
             local spec="$1"
-            if timeout 1800 magnitude models pull "$spec"; then return 0; fi
-            local repo="${spec%%:*}"
-            echo "pull with quant failed, retrying bare repo: $repo"
-            timeout 1800 magnitude models pull "$repo"
-          }
-
-          list_ids() {
-            curl -s --max-time 15 "$API/models" \
-              | python3 -c 'import json,sys; print("\n".join(m["id"] for m in json.load(sys.stdin).get("data",[])))' \
-              2>/dev/null || true
+            if timeout 1800 magnitude models pull "$spec" 2>&1; then return 0; fi
+            case "$spec" in
+              *:*)
+                echo "pull failed, retrying bare repo: ${spec%%:*}"
+                timeout 1800 magnitude models pull "${spec%%:*}" 2>&1
+                ;;
+              *) return 1 ;;
+            esac
           }
 
           chat_ok() {
             local id="$1"
             local resp
-            resp=$(curl -s --max-time 900 -X POST "$API/chat/completions" \
+            resp=$(curl -s --max-time 1500 -X POST "$API/chat/completions" \
               -H 'Content-Type: application/json' \
               -d "{\"model\":\"$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$id")\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ok\"}],\"max_tokens\":16}" || true)
             echo "  response: ${resp:0:500}"
             python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if d.get("choices") else 1)' "$resp" 2>/dev/null
           }
 
-          TESTED=""
+          # Pull a candidate, capture its exact Model ID (pull returns immediately -
+          # the download runs in the background), then poll until the first real
+          # inference succeeds. Sets SELECTED on success.
+          select_model() {
+            local poll_secs="$1"; shift
+            local spec out id deadline
+            SELECTED=""
+            for spec in "$@"; do
+              echo "::group::Pull candidate: $spec"
+              out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
+              echo "::endgroup::"
+              id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
+              if [ -z "$id" ]; then
+                echo "::warning::pull/validation failed for $spec (no model id)"
+                continue
+              fi
+              echo "Waiting for download + first inference: $id (up to ${poll_secs}s)"
+              deadline=$((SECONDS + poll_secs))
+              while [ $SECONDS -lt $deadline ]; do
+                du -sh "$HOME/.magnitude/models" 2>/dev/null || true
+                if chat_ok "$id"; then
+                  echo "::notice::Selected model: $id"
+                  SELECTED="$id"
+                  return 0
+                fi
+                sleep 30
+              done
+              echo "::warning::timed out waiting for $id - cancelling download"
+              timeout 60 magnitude models cancel "$id" || true
+            done
+            return 1
+          }
 
-          # ---- CODING MODEL: fully abliterated coder, tried in priority order ----
-          CODE_ID=""
-          for spec in \
-            "master-is-six/Qwen4-35B-A3B-Coder-Uncensored-Abliterated-GGUF:Q4_K_M" \
+          # ---- CODING MODEL: fully abliterated coder, priority order ----
+          if ! select_model 2700 \
+            "master-is-six/Qwen4-35B-A3B-Coder-Uncensored-Abliterated-GGUF" \
             "mradermacher/Huihui-gemma-4-12B-coder-fable5-composer2.5-v1-abliterated-GGUF:Q4_K_M" \
             "DuoNeural/LFM2.5-8B-A1B-Hermes-Agentic-Coder-Abliterated-v3-GGUF:Q4_K_M"
-          do
-            echo "::group::Pull coder candidate: $spec"
-            if ! pull_with_fallback "$spec"; then
-              echo "pull FAILED: $spec"
-              echo "::endgroup::"
-              continue
-            fi
-            echo "::endgroup::"
-            while IFS= read -r id; do
-              [ -z "$id" ] && continue
-              grep -qxF "$id" <<<"$TESTED" && continue
-              TESTED="$TESTED"$'\n'"$id"
-              echo "::group::Smoke test coder model: $id"
-              if chat_ok "$id"; then
-                CODE_ID="$id"
-                echo "::endgroup::"
-                break
-              fi
-              echo "::endgroup::"
-            done <<<"$(list_ids)"
-            [ -n "$CODE_ID" ] && break
-          done
-
-          # ---- WRITING MODEL: uncensored, tried in priority order ----
-          WRITE_ID=""
-          for spec in \
-            "3thn/dolphin-2.9-llama3-8b-GGUF:Q4_K_M" \
-            "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
-          do
-            echo "::group::Pull writing candidate: $spec"
-            if ! pull_with_fallback "$spec"; then
-              echo "pull FAILED: $spec"
-              echo "::endgroup::"
-              continue
-            fi
-            echo "::endgroup::"
-            while IFS= read -r id; do
-              [ -z "$id" ] && continue
-              grep -qxF "$id" <<<"$TESTED" && continue
-              TESTED="$TESTED"$'\n'"$id"
-              echo "::group::Smoke test writing model: $id"
-              if chat_ok "$id"; then
-                WRITE_ID="$id"
-                echo "::endgroup::"
-                break
-              fi
-              echo "::endgroup::"
-            done <<<"$(list_ids)"
-            [ -n "$WRITE_ID" ] && break
-          done
-
-          if [ -z "$CODE_ID" ]; then
+          then
             echo "::error::No coder model could be pulled and served"
             exit 1
           fi
-          if [ -z "$WRITE_ID" ]; then
+          CODE_ID="$SELECTED"
+
+          # ---- WRITING MODEL: uncensored, priority order ----
+          if select_model 1800 \
+            "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M" \
+            "mradermacher/Dolphin3.0-Llama3.1-8B-abliterated-GGUF:Q4_K_M" \
+            "failspy/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
+          then
+            WRITE_ID="$SELECTED"
+          else
+            WRITE_ID=""
             echo "::warning::No writing model could be pulled and served (coder still available)"
           fi
 
