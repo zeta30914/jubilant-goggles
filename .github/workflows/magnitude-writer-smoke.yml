@@ -1,4 +1,4 @@
-name: Magnitude Writer Smoke Test
+name: Magnitude Writer Smoke
 on:
   workflow_dispatch:
 
@@ -126,8 +126,8 @@ jobs:
           }
 
           for spec in \
-            "mradermacher/Huihui-Mistral-Small-3.2-24B-Instruct-2506-abliterated-llamacppfixed-GGUF:Q3_K_M" \
-            "mradermacher/Meta-Llama-3.1-8B-Instruct-abliterated-GGUF:Q4_K_M"
+            "mradermacher/Mistral-Small-3.2-24B-Instruct-2506-Heretic-v1.2-2-GGUF:Q3_K_M" \
+            "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
           do
             id=$(pull_for "$spec")
             [ -n "$id" ] && WRITER_IDS+=("$id")

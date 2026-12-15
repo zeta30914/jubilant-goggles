@@ -1,4 +1,4 @@
-name: Magnitude Smoke Test
+name: Magnitude Coder Server
 on:
   workflow_dispatch:
 
@@ -126,8 +126,8 @@ jobs:
           }
 
           for spec in \
-            "mradermacher/Huihui-gemma-4-12B-coder-fable5-composer2.5-v1-abliterated-GGUF:Q6_K" \
-            "DuoNeural/LFM2.5-8B-A1B-Hermes-Agentic-Coder-Abliterated-v3-GGUF:Q4_K_M"
+            "DuoNeural/LFM2.5-8B-A1B-Hermes-Agentic-Coder-Abliterated-v3-GGUF:Q4_K_M" \
+            "mradermacher/Huihui-gemma-4-12B-coder-fable5-composer2.5-v1-abliterated-GGUF:Q6_K"
           do
             id=$(pull_for "$spec")
             [ -n "$id" ] && CODER_IDS+=("$id")
@@ -271,7 +271,7 @@ jobs:
           echo "All models on disk:"
           curl -s http://127.0.0.1:10100/inference/v1/models | python3 -m json.tool || true
           echo "======================================"
-          sleep 30
+          sleep 21600
 
       - name: "Out, out, brief candle"
         if: always()
