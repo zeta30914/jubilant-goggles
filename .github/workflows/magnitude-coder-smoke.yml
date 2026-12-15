@@ -177,6 +177,106 @@ jobs:
           } > "$HOME/server-info.txt"
           cat "$HOME/server-info.txt"
 
+      - name: "Swift, swift, you dragons of the night"
+        env:
+          MAG_KEY: ${{ secrets.MAGNITUDE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+
+          KEY = os.environ["MAG_KEY"].strip()
+          MODEL = (os.environ.get("CODE_ID") or os.environ.get("WRITE_ID") or "").strip()
+          BASE = "http://127.0.0.1:10100/inference/v1"
+          HDRS = {"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}
+          PROMPT = "Write a short paragraph describing a storm over the sea."
+          N = 256
+
+          def stream_once():
+              payload = {"model": MODEL, "messages": [{"role": "user", "content": PROMPT}],
+                         "stream": True, "max_tokens": N}
+              t0 = time.time()
+              ttft = None
+              n = 0
+              n_reason = 0
+              last = None
+              usage_total = None
+              req = urllib.request.Request(f"{BASE}/chat/completions",
+                                           data=json.dumps(payload).encode(),
+                                           headers=HDRS, method="POST")
+              resp = urllib.request.urlopen(req, timeout=900)
+              buf = b""
+              while True:
+                  chunk = resp.read(4096)
+                  if not chunk:
+                      break
+                  buf += chunk
+                  while b"\n" in buf:
+                      line, buf = buf.split(b"\n", 1)
+                      line = line.strip()
+                      if not line.startswith(b"data:"):
+                          continue
+                      body = line[5:].strip()
+                      if body == b"[DONE]":
+                          break
+                      try:
+                          obj = json.loads(body)
+                      except Exception:
+                          continue
+                      if "error" in obj:
+                          raise RuntimeError(str(obj["error"]))
+                      if obj.get("usage"):
+                          usage_total = obj["usage"].get("completion_tokens") or usage_total
+                      for ch in obj.get("choices", []):
+                          delta = ch.get("delta") or ch.get("message") or {}
+                          got = bool(delta.get("content"))
+                          if delta.get("reasoning_content") or delta.get("reasoning"):
+                              got = True
+                              n_reason += 1
+                          if got:
+                              if ttft is None:
+                                  ttft = time.time() - t0
+                              n += 1
+                              last = time.time()
+              resp.close()
+              if ttft is None:
+                  ttft = time.time() - t0
+              gen = (last - (t0 + ttft)) if last else 0.0
+              if n == 0 and usage_total:
+                  n = usage_total
+              return ttft, max(gen, 0.001), n, n_reason
+
+          def probe(kind):
+              ttft, gen, n, n_reason = stream_once()
+              tps = n / gen
+              print(f"{kind}: first token {ttft:.1f}s | {n} tokens ({n_reason} reasoning) "
+                    f"in {gen:.1f}s -> {tps:.1f} tok/s", flush=True)
+              return {"ttft": round(ttft, 1), "tok_s": round(tps, 1)}
+
+          line = "speed           : probe failed"
+          summary = "| - | - | - |"
+          try:
+              if not MODEL:
+                  raise RuntimeError("no CODE_ID/WRITE_ID exported")
+              print(f"Speed probing: {MODEL}", flush=True)
+              cold = probe("cold")
+              warm = probe("warm")
+              line = (f"speed           : warm {warm['tok_s']} tok/s "
+                      f"(cold {cold['tok_s']}, TTFT {warm['ttft']}s)")
+              summary = (f"| cold | {cold['ttft']}s | {cold['tok_s']} |\n"
+                         f"| warm | {warm['ttft']}s | {warm['tok_s']} |")
+          except Exception as e:
+              print(f"speed probe error: {e}", flush=True)
+              summary = f"speed probe error: {e}"
+
+          with open(os.path.expanduser("~/server-info.txt"), "a") as f:
+              f.write(line + "\n")
+          print(line, flush=True)
+          sm = os.environ.get("GITHUB_STEP_SUMMARY")
+          if sm:
+              with open(sm, "a") as f:
+                  f.write(f"### Speed - {MODEL}\n\n| run | TTFT | tok/s |\n|---|---|---|\n{summary}\n")
+          PY
+
       - name: "Seal up the letter and deliver it"
         uses: actions/upload-artifact@v4
         with:
