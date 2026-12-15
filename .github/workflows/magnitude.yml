@@ -135,7 +135,6 @@ jobs:
 
           # ---- CODING MODEL: fully abliterated coder, priority order ----
           if ! select_model 2700 \
-            "master-is-six/Qwen4-35B-A3B-Coder-Uncensored-Abliterated-GGUF" \
             "mradermacher/Huihui-gemma-4-12B-coder-fable5-composer2.5-v1-abliterated-GGUF:Q4_K_M" \
             "DuoNeural/LFM2.5-8B-A1B-Hermes-Agentic-Coder-Abliterated-v3-GGUF:Q4_K_M"
           then
@@ -160,6 +159,22 @@ jobs:
           echo "WRITE_ID=$WRITE_ID" >> $GITHUB_ENV
           echo "Selected coder:  $CODE_ID"
           echo "Selected writer: ${WRITE_ID:-<none>}"
+
+          {
+            echo "Magnitude API  : http://$TAILSCALE_IP:10100/inference/v1"
+            echo "Stats API      : http://$TAILSCALE_IP:11435/stats"
+            echo "API key        : $MAG_KEY"
+            echo "coding model   : $CODE_ID"
+            echo "writing model  : ${WRITE_ID:-<none>}"
+            echo "Tailscale IP   : $TAILSCALE_IP"
+          } > "$HOME/server-info.txt"
+          cat "$HOME/server-info.txt"
+
+      - name: "Seal up the letter and deliver it"
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-info
+          path: ~/server-info.txt
 
       - name: "All that glitters is not gold"
         run: |
