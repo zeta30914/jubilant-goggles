@@ -133,8 +133,8 @@ jobs:
             [ -n "$id" ] && CODER_IDS+=("$id")
           done
           for spec in \
+            "mradermacher/Meta-Llama-3.1-8B-Instruct-abliterated-GGUF:Q4_K_M" \
             "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M" \
-            "mradermacher/Dolphin3.0-Llama3.1-8B-abliterated-GGUF:Q4_K_M" \
             "failspy/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
           do
             id=$(pull_for "$spec")
