@@ -88,7 +88,6 @@ jobs:
               print(f"    {kind}: first token {ttft:.1f}s | {n} tokens in {gen:.1f}s -> {tps:.1f} tok/s", flush=True)
               return tps
 
-          # model list
           req = urllib.request.Request(f"{BASE}/models", headers=HDRS)
           models = [m["id"] for m in json.load(urllib.request.urlopen(req, timeout=30)).get("data", [])]
           if not models:
@@ -99,10 +98,8 @@ jobs:
           for mid in models:
               print(f"\nMODEL: {mid}", flush=True)
               try:
-                  # request 1: cold (includes model load in first-token time)
                   ttft, gen, n = stream_once(mid, N)
                   cold = report("cold", ttft, gen, n)
-                  # request 2: warm
                   ttft, gen, n = stream_once(mid, N)
                   warm = report("warm", ttft, gen, n)
                   results[mid] = {"cold_tps": round(cold, 1), "warm_tps": round(warm, 1),

@@ -97,21 +97,18 @@ jobs:
               -H 'Content-Type: application/json' \
               -d "$payload" || true)
             echo "  response: ${resp:0:500}"
-            python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if d.get("choices") else 1)' "$resp" 2>/dev/null
+            python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if (d.get("choices") and d.get("model")==sys.argv[2]) else 1)' "$resp" "$id" 2>/dev/null
           }
 
-          # Phase 1: kick off EVERY candidate download at once (pull returns
-          # immediately and the service downloads in the background), so the
-          # writer downloads while the coder is being tested.
           declare -a CODER_IDS=() WRITER_IDS=()
           pull_for() {
             local spec="$1" out id
-            echo "::group::Pull candidate: $spec"
+            echo "::group::Pull candidate: $spec" >&2
             out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
-            echo "::endgroup::"
+            echo "::endgroup::" >&2
             id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
             if [ -z "$id" ]; then
-              echo "::warning::pull/validation failed for $spec (no model id)"
+              echo "::warning::pull/validation failed for $spec (no model id)" >&2
             else
               echo "$id"
             fi
@@ -133,8 +130,6 @@ jobs:
             [ -n "$id" ] && WRITER_IDS+=("$id")
           done
 
-          # Phase 2: test candidates in priority order until the first real
-          # inference succeeds. Sets WAITED_OK=0 on success.
           WAITED_OK=1
           wait_for_model() {
             local id="$1" poll_secs="$2" deadline
@@ -155,7 +150,6 @@ jobs:
             return 1
           }
 
-          # ---- CODING MODEL: fully abliterated coder, priority order ----
           CODE_ID=""
           for id in "${CODER_IDS[@]}"; do
             if wait_for_model "$id" 2700; then CODE_ID="$id"; break; fi
@@ -165,7 +159,6 @@ jobs:
             exit 1
           fi
 
-          # ---- WRITING MODEL: uncensored, priority order ----
           WRITE_ID=""
           for id in "${WRITER_IDS[@]}"; do
             if wait_for_model "$id" 1800; then WRITE_ID="$id"; break; fi
