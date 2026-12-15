@@ -100,58 +100,77 @@ jobs:
             python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if d.get("choices") else 1)' "$resp" 2>/dev/null
           }
 
-          # Pull a candidate, capture its exact Model ID (pull returns immediately -
-          # the download runs in the background), then poll until the first real
-          # inference succeeds. Sets SELECTED on success.
-          select_model() {
-            local poll_secs="$1"; shift
-            local spec out id deadline
-            SELECTED=""
-            for spec in "$@"; do
-              echo "::group::Pull candidate: $spec"
-              out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
-              echo "::endgroup::"
-              id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
-              if [ -z "$id" ]; then
-                echo "::warning::pull/validation failed for $spec (no model id)"
-                continue
+          # Phase 1: kick off EVERY candidate download at once (pull returns
+          # immediately and the service downloads in the background), so the
+          # writer downloads while the coder is being tested.
+          declare -a CODER_IDS=() WRITER_IDS=()
+          pull_for() {
+            local spec="$1" out id
+            echo "::group::Pull candidate: $spec"
+            out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
+            echo "::endgroup::"
+            id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
+            if [ -z "$id" ]; then
+              echo "::warning::pull/validation failed for $spec (no model id)"
+            else
+              echo "$id"
+            fi
+          }
+
+          for spec in \
+            "mradermacher/Huihui-gemma-4-12B-coder-fable5-composer2.5-v1-abliterated-GGUF:Q4_K_M" \
+            "DuoNeural/LFM2.5-8B-A1B-Hermes-Agentic-Coder-Abliterated-v3-GGUF:Q4_K_M"
+          do
+            id=$(pull_for "$spec")
+            [ -n "$id" ] && CODER_IDS+=("$id")
+          done
+          for spec in \
+            "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M" \
+            "mradermacher/Dolphin3.0-Llama3.1-8B-abliterated-GGUF:Q4_K_M" \
+            "failspy/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
+          do
+            id=$(pull_for "$spec")
+            [ -n "$id" ] && WRITER_IDS+=("$id")
+          done
+
+          # Phase 2: test candidates in priority order until the first real
+          # inference succeeds. Sets WAITED_OK=0 on success.
+          WAITED_OK=1
+          wait_for_model() {
+            local id="$1" poll_secs="$2" deadline
+            WAITED_OK=1
+            echo "Waiting for download + first inference: $id (up to ${poll_secs}s)"
+            deadline=$((SECONDS + poll_secs))
+            while [ $SECONDS -lt $deadline ]; do
+              du -sh "$HOME/.magnitude/models" 2>/dev/null || true
+              if chat_ok "$id"; then
+                echo "::notice::Selected model: $id"
+                WAITED_OK=0
+                return 0
               fi
-              echo "Waiting for download + first inference: $id (up to ${poll_secs}s)"
-              deadline=$((SECONDS + poll_secs))
-              while [ $SECONDS -lt $deadline ]; do
-                du -sh "$HOME/.magnitude/models" 2>/dev/null || true
-                if chat_ok "$id"; then
-                  echo "::notice::Selected model: $id"
-                  SELECTED="$id"
-                  return 0
-                fi
-                sleep 30
-              done
-              echo "::warning::timed out waiting for $id - cancelling download"
-              timeout 60 magnitude models cancel "$id" || true
+              sleep 30
             done
+            echo "::warning::timed out waiting for $id - cancelling download"
+            timeout 60 magnitude models cancel "$id" || true
             return 1
           }
 
           # ---- CODING MODEL: fully abliterated coder, priority order ----
-          if ! select_model 2700 \
-            "mradermacher/Huihui-gemma-4-12B-coder-fable5-composer2.5-v1-abliterated-GGUF:Q4_K_M" \
-            "DuoNeural/LFM2.5-8B-A1B-Hermes-Agentic-Coder-Abliterated-v3-GGUF:Q4_K_M"
-          then
+          CODE_ID=""
+          for id in "${CODER_IDS[@]}"; do
+            if wait_for_model "$id" 2700; then CODE_ID="$id"; break; fi
+          done
+          if [ -z "$CODE_ID" ]; then
             echo "::error::No coder model could be pulled and served"
             exit 1
           fi
-          CODE_ID="$SELECTED"
 
           # ---- WRITING MODEL: uncensored, priority order ----
-          if select_model 1800 \
-            "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M" \
-            "mradermacher/Dolphin3.0-Llama3.1-8B-abliterated-GGUF:Q4_K_M" \
-            "failspy/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
-          then
-            WRITE_ID="$SELECTED"
-          else
-            WRITE_ID=""
+          WRITE_ID=""
+          for id in "${WRITER_IDS[@]}"; do
+            if wait_for_model "$id" 1800; then WRITE_ID="$id"; break; fi
+          done
+          if [ -z "$WRITE_ID" ]; then
             echo "::warning::No writing model could be pulled and served (coder still available)"
           fi
 
