@@ -1,0 +1,281 @@
+name: Magnitude Writer Smoke Test
+on:
+  workflow_dispatch:
+
+jobs:
+  serve-magnitude:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: "All the world's a stage, and all the men and women merely players"
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: "What's in a name? That which we call a rose by any other name would smell as sweet"
+        run: |
+          TAILSCALE_IP=$(tailscale ip -4)
+          echo "TAILSCALE_IP=$TAILSCALE_IP" >> $GITHUB_ENV
+          echo "Magnitude → http://$TAILSCALE_IP:10100/inference/v1"
+          echo "Stats     → http://$TAILSCALE_IP:11435/stats"
+
+      - name: "The course of true love never did run smooth"
+        run: |
+          echo "===== CPU ====="
+          nproc
+          lscpu | grep -E "Model name|CPU\(s\)|Thread|Core|Socket"
+          echo "===== RAM ====="
+          free -h
+          echo "===== DISK ====="
+          df -h /
+
+      - name: "There are more things in heaven and earth, Horatio"
+        run: |
+          curl -fsSL https://magnitude.dev/install.sh | sh
+          echo "$HOME/.magnitude/bin" >> $GITHUB_PATH
+
+      - name: "Though this be madness, yet there is method in't"
+        env:
+          MAG_KEY: ${{ secrets.MAGNITUDE_API_KEY }}
+        run: |
+          if [ -z "$MAG_KEY" ]; then
+            MAG_KEY=$(openssl rand -hex 32)
+            echo "No MAGNITUDE_API_KEY secret set - generated a random key for this run"
+          fi
+          echo "MAG_KEY=$MAG_KEY" >> $GITHUB_ENV
+          mkdir -p "$HOME/.magnitude"
+          python3 - <<'PY'
+          import json, os, pathlib
+          cfg = {"network": {"enabled": True, "apiKey": os.environ["MAG_KEY"]}}
+          pathlib.Path.home().joinpath(".magnitude", "config.json").write_text(json.dumps(cfg, indent=2))
+          print("network config written")
+          PY
+
+      - name: "Something is rotten in the state of Denmark"
+        run: |
+          nohup magnitude serve > "$HOME/magnitude-serve.log" 2>&1 &
+          echo "magnitude serve starting (pid $!)"
+
+      - name: "Now is the winter of our discontent"
+        run: |
+          for i in $(seq 1 72); do
+            st=$(timeout 20 magnitude status 2>/dev/null || true)
+            if grep -q "Runtime.*Ready" <<<"$st"; then
+              echo "$st"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "=== magnitude serve never became Ready ==="
+          cat "$HOME/magnitude-serve.log"
+          exit 1
+
+      - name: "The valiant taste of death but once"
+        run: |
+          set -uo pipefail
+          API=http://127.0.0.1:10100/inference/v1
+          SELECTED=""
+
+          pull_with_fallback() {
+            local spec="$1"
+            if timeout 1800 magnitude models pull "$spec" 2>&1; then return 0; fi
+            case "$spec" in
+              *:*)
+                echo "pull failed, retrying bare repo: ${spec%%:*}"
+                timeout 1800 magnitude models pull "${spec%%:*}" 2>&1
+                ;;
+              *) return 1 ;;
+            esac
+          }
+
+          chat_ok() {
+            local id="$1"
+            local payload resp
+            payload=$(python3 -c 'import json,sys; print(json.dumps({"model":sys.argv[1],"messages":[{"role":"user","content":"Reply with the single word: ok"}],"max_tokens":16}))' "$id")
+            resp=$(curl -s --max-time 1500 -X POST "$API/chat/completions" \
+              -H 'Content-Type: application/json' \
+              -d "$payload" || true)
+            if grep -q '"error"' <<<"$resp"; then
+              emsg=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); e=d.get("error") or {}; print((e.get("message","") if isinstance(e,dict) else str(e))[:160])' "$resp" 2>/dev/null || true)
+              echo "  waiting (model not ready): ${emsg:-error response}"
+            else
+              echo "  response: ${resp:0:500}"
+            fi
+            python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if (d.get("choices") and d.get("model")==sys.argv[2]) else 1)' "$resp" "$id" 2>/dev/null
+          }
+
+          declare -a WRITER_IDS=()
+          pull_for() {
+            local spec="$1" out id
+            echo "::group::Pull candidate: $spec" >&2
+            out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
+            echo "::endgroup::" >&2
+            id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
+            if [ -z "$id" ]; then
+              echo "::warning::no model id for $spec - retrying once in 20s" >&2
+              sleep 20
+              out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
+              id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
+            fi
+            if [ -z "$id" ]; then
+              echo "::warning::pull/validation failed for $spec (no model id)" >&2
+            else
+              echo "$id"
+            fi
+          }
+
+          for spec in \
+            "mradermacher/Huihui-Mistral-Small-3.2-24B-Instruct-2506-abliterated-llamacppfixed-GGUF:Q3_K_M" \
+            "mradermacher/Meta-Llama-3.1-8B-Instruct-abliterated-GGUF:Q4_K_M"
+          do
+            id=$(pull_for "$spec")
+            [ -n "$id" ] && WRITER_IDS+=("$id")
+          done
+          WAITED_OK=1
+          wait_for_model() {
+            local id="$1" poll_secs="$2" deadline lastdu="" du_now=""
+            WAITED_OK=1
+            echo "Waiting for download + first inference: $id (up to ${poll_secs}s)"
+            deadline=$((SECONDS + poll_secs))
+            while [ $SECONDS -lt $deadline ]; do
+              du_now=$(du -sh "$HOME/.magnitude/models" 2>/dev/null | awk '{print $1}' || true)
+              if [ -n "$du_now" ] && [ "$du_now" != "$lastdu" ]; then
+                echo "  store size: $du_now"
+                lastdu="$du_now"
+              fi
+              if chat_ok "$id"; then
+                echo "::notice::Selected model: $id"
+                WAITED_OK=0
+                return 0
+              fi
+              sleep 30
+            done
+            echo "::warning::timed out waiting for $id - cancelling download"
+            timeout 60 magnitude models cancel "$id" || true
+            return 1
+          }
+
+          WRITE_ID=""
+          for id in "${WRITER_IDS[@]}"; do
+            if wait_for_model "$id" 2700; then WRITE_ID="$id"; break; fi
+          done
+          if [ -z "$WRITE_ID" ]; then
+            echo "::error::No writing model could be pulled and served"
+            exit 1
+          fi
+
+          echo "WRITE_ID=$WRITE_ID" >> $GITHUB_ENV
+          echo "Selected writer: $WRITE_ID"
+
+          {
+            echo "Magnitude API  : http://$TAILSCALE_IP:10100/inference/v1"
+            echo "Stats API      : http://$TAILSCALE_IP:11435/stats"
+            echo "API key        : $MAG_KEY"
+            echo "writing model  : $WRITE_ID"
+            echo "Tailscale IP   : $TAILSCALE_IP"
+          } > "$HOME/server-info.txt"
+          cat "$HOME/server-info.txt"
+
+      - name: "Seal up the letter and deliver it"
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-info
+          path: ~/server-info.txt
+
+      - name: "All that glitters is not gold"
+        run: |
+          cat << 'EOF' > /tmp/stats_server.py
+          import http.server
+          import json
+          import time
+
+          _prev = None
+
+          def cpu_percent():
+              global _prev
+              with open("/proc/stat") as f:
+                  line = f.readline()
+              fields = list(map(int, line.strip().split()[1:]))
+              idle  = fields[3]
+              total = sum(fields)
+              if _prev is None:
+                  _prev = (idle, total)
+                  time.sleep(0.2)
+                  return cpu_percent()
+              prev_idle, prev_total = _prev
+              _prev = (idle, total)
+              diff_idle  = idle  - prev_idle
+              diff_total = total - prev_total
+              if diff_total == 0:
+                  return 0.0
+              return round((1.0 - diff_idle / diff_total) * 100.0, 1)
+
+          def mem_info():
+              data = {}
+              with open("/proc/meminfo") as f:
+                  for line in f:
+                      parts = line.split()
+                      data[parts[0].rstrip(":")] = int(parts[1])
+              total     = round(data.get("MemTotal",     0) / 1024 ** 2, 2)
+              available = round(data.get("MemAvailable", 0) / 1024 ** 2, 2)
+              used      = round(total - available, 2)
+              return used, total
+
+          def disk_info():
+              st = __import__("os").statvfs("/")
+              total = round(st.f_blocks * st.f_frsize / 1024 ** 3, 1)
+              free  = round(st.f_bfree  * st.f_frsize / 1024 ** 3, 1)
+              used  = round(total - free, 1)
+              return used, total
+
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def log_message(self, *args):
+                  pass
+              def do_GET(self):
+                  if self.path == "/stats":
+                      ram_used, ram_total   = mem_info()
+                      disk_used, disk_total = disk_info()
+                      payload = {
+                          "cpu":        cpu_percent(),
+                          "ram_used":   ram_used,
+                          "ram_total":  ram_total,
+                          "disk_used":  disk_used,
+                          "disk_total": disk_total,
+                      }
+                      body = json.dumps(payload).encode()
+                      self.send_response(200)
+                      self.send_header("Content-Type", "application/json")
+                      self.end_headers()
+                      self.wfile.write(body)
+                  else:
+                      self.send_response(404)
+                      self.end_headers()
+
+          httpd = http.server.HTTPServer(("0.0.0.0", 11435), Handler)
+          httpd.serve_forever()
+          EOF
+          python3 /tmp/stats_server.py &
+          sleep 2
+          curl -s http://localhost:11435/stats | python3 -m json.tool
+          echo "Stats server up"
+
+      - name: "Parting is such sweet sorrow"
+        run: |
+          echo "======================================"
+          echo "Magnitude API → http://$TAILSCALE_IP:10100/inference/v1"
+          echo "Stats         → http://$TAILSCALE_IP:11435/stats"
+          echo "API key       → $MAG_KEY"
+          echo "Models:"
+          echo "  writing → $WRITE_ID"
+          echo "All models on disk:"
+          curl -s http://127.0.0.1:10100/inference/v1/models | python3 -m json.tool || true
+          echo "======================================"
+          sleep 30
+
+      - name: "Out, out, brief candle"
+        if: always()
+        run: |
+          timeout 20 magnitude status || true
+          echo "===== serve log (tail) ====="
+          tail -n 150 "$HOME/magnitude-serve.log" || true
