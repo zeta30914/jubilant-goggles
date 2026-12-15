@@ -96,7 +96,12 @@ jobs:
             resp=$(curl -s --max-time 1500 -X POST "$API/chat/completions" \
               -H 'Content-Type: application/json' \
               -d "$payload" || true)
-            echo "  response: ${resp:0:500}"
+            if grep -q '"error"' <<<"$resp"; then
+              emsg=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); e=d.get("error") or {}; print((e.get("message","") if isinstance(e,dict) else str(e))[:160])' "$resp" 2>/dev/null || true)
+              echo "  waiting (model not ready): ${emsg:-error response}"
+            else
+              echo "  response: ${resp:0:500}"
+            fi
             python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if (d.get("choices") and d.get("model")==sys.argv[2]) else 1)' "$resp" "$id" 2>/dev/null
           }
 
@@ -107,6 +112,12 @@ jobs:
             out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
             echo "::endgroup::" >&2
             id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
+            if [ -z "$id" ]; then
+              echo "::warning::no model id for $spec - retrying once in 20s" >&2
+              sleep 20
+              out=$(pull_with_fallback "$spec" | tee /dev/stderr) || true
+              id=$(grep -m1 "Model ID:" <<<"$out" | awk '{print $3}' || true)
+            fi
             if [ -z "$id" ]; then
               echo "::warning::pull/validation failed for $spec (no model id)" >&2
             else
@@ -132,12 +143,16 @@ jobs:
 
           WAITED_OK=1
           wait_for_model() {
-            local id="$1" poll_secs="$2" deadline
+            local id="$1" poll_secs="$2" deadline lastdu="" du_now=""
             WAITED_OK=1
             echo "Waiting for download + first inference: $id (up to ${poll_secs}s)"
             deadline=$((SECONDS + poll_secs))
             while [ $SECONDS -lt $deadline ]; do
-              du -sh "$HOME/.magnitude/models" 2>/dev/null || true
+              du_now=$(du -sh "$HOME/.magnitude/models" 2>/dev/null | awk '{print $1}' || true)
+              if [ -n "$du_now" ] && [ "$du_now" != "$lastdu" ]; then
+                echo "  store size: $du_now"
+                lastdu="$du_now"
+              fi
               if chat_ok "$id"; then
                 echo "::notice::Selected model: $id"
                 WAITED_OK=0
