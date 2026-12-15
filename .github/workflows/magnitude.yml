@@ -91,10 +91,11 @@ jobs:
 
           chat_ok() {
             local id="$1"
-            local resp
+            local payload resp
+            payload=$(python3 -c 'import json,sys; print(json.dumps({"model":sys.argv[1],"messages":[{"role":"user","content":"Reply with the single word: ok"}],"max_tokens":16}))' "$id")
             resp=$(curl -s --max-time 1500 -X POST "$API/chat/completions" \
               -H 'Content-Type: application/json' \
-              -d "{\"model\":\"$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$id")\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ok\"}],\"max_tokens\":16}" || true)
+              -d "$payload" || true)
             echo "  response: ${resp:0:500}"
             python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if d.get("choices") else 1)' "$resp" 2>/dev/null
           }
