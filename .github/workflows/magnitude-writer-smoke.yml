@@ -191,9 +191,11 @@ jobs:
           PROMPT = "Write a short paragraph describing a storm over the sea."
           N = 256
 
-          def stream_once():
+          def stream_once(extra=None):
               payload = {"model": MODEL, "messages": [{"role": "user", "content": PROMPT}],
                          "stream": True, "max_tokens": N}
+              if extra:
+                  payload.update(extra)
               t0 = time.time()
               ttft = None
               n = 0
@@ -245,8 +247,8 @@ jobs:
                   n = usage_total
               return ttft, max(gen, 0.001), n, n_reason
 
-          def probe(kind):
-              ttft, gen, n, n_reason = stream_once()
+          def probe(kind, extra=None):
+              ttft, gen, n, n_reason = stream_once(extra)
               tps = n / gen
               print(f"{kind}: first token {ttft:.1f}s | {n} tokens ({n_reason} reasoning) "
                     f"in {gen:.1f}s -> {tps:.1f} tok/s", flush=True)
@@ -259,9 +261,9 @@ jobs:
                   raise RuntimeError("no CODE_ID/WRITE_ID exported")
               print(f"Speed probing: {MODEL}", flush=True)
               cold = probe("cold")
-              warm = probe("warm")
+              warm = probe("warm", {"enable_thinking": False})
               line = (f"speed           : warm {warm['tok_s']} tok/s "
-                      f"(cold {cold['tok_s']}, TTFT {warm['ttft']}s)")
+                      f"(cold {cold['tok_s']}, TTFT {warm['ttft']}s; warm run enable_thinking=false)")
               summary = (f"| cold | {cold['ttft']}s | {cold['tok_s']} |\n"
                          f"| warm | {warm['ttft']}s | {warm['tok_s']} |")
           except Exception as e:
