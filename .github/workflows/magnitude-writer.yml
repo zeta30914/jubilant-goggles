@@ -126,8 +126,6 @@ jobs:
           }
 
           for spec in \
-            "mradermacher/Huihui-Qwen3.5-35B-A3B-abliterated-i1-GGUF:IQ2_S" \
-            "Abiray/Qwen3.5-9B-abliterated-GGUF:Q4_K_M" \
             "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
           do
             id=$(pull_for "$spec")
