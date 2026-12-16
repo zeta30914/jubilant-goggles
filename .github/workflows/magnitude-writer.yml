@@ -126,8 +126,7 @@ jobs:
           }
 
           for spec in \
-            "abenzerps/LFM2.5-24B-A2B-Uncensored-GSQ-RCO-GGUF:IQ3_XS" \
-            "mradermacher/Huihui-gemma-3n-E4B-it-abliterated-GGUF:Q6_K" \
+            "Abiray/Qwen3.5-9B-abliterated-GGUF:Q4_K_M" \
             "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
           do
             id=$(pull_for "$spec")
