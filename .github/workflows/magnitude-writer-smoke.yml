@@ -126,6 +126,7 @@ jobs:
           }
 
           for spec in \
+            "mradermacher/Huihui-Qwen3.5-35B-A3B-abliterated-i1-GGUF:IQ2_S" \
             "Abiray/Qwen3.5-9B-abliterated-GGUF:Q4_K_M" \
             "mradermacher/Llama-3-8B-Instruct-abliterated-GGUF:Q4_K_M"
           do
@@ -158,7 +159,7 @@ jobs:
 
           WRITE_ID=""
           for id in "${WRITER_IDS[@]}"; do
-            if wait_for_model "$id" 2700; then WRITE_ID="$id"; break; fi
+            if wait_for_model "$id" 1500; then WRITE_ID="$id"; break; fi
           done
           if [ -z "$WRITE_ID" ]; then
             echo "::error::No writing model could be pulled and served"
